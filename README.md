@@ -2,6 +2,8 @@
 
 `elf-ctu` 是一个 Rust POC，用于追踪 C/C++ 构建和最终链接过程，从指定 ELF（macOS 本地验证时为 Mach-O）恢复实际参与链接的 `.c/.cc/.cpp` 翻译单元，并生成 LLVM 15 CTU 分析所需的输入。
 
+相关调研：[LLVM 编译与链接溯源工具速查](docs/existing_llvm_provenance_tools.md)。
+
 支持两类构建：
 
 - **CMake**：使用 `<LANG>_LINKER_LAUNCHER` 捕获链接，使用 `compile_commands.json` 回连 source/object/编译参数；
