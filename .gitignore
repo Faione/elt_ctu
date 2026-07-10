@@ -1,0 +1,7 @@
+/target/
+/build/
+/ctu-bundle/
+/examples/cmake/build/
+/examples/make/build/
+__pycache__/
+*.pyc
