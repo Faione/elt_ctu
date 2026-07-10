@@ -31,6 +31,110 @@ CMake                         Make/脚本
  sources.json + invocations.yaml + externalDefMap.txt
 ```
 
+## 基本原理
+
+### 1. 为什么必须同时采集编译和链接
+
+构建系统知道“哪些源文件属于某个 target”，但这不等于“哪些源文件参与了最终 ELF”。典型差异来自静态库：
+
+```text
+used.c   -> used.o   ┐
+                     ├─> libcore.a ─> app.elf
+unused.c -> unused.o ┘
+```
+
+如果 `app` 只引用 `used.o` 定义的符号，linker 只从 `libcore.a` 抽取 `used.o`。直接遍历 CMake target 或展开整个 `.a` 会错误地把 `unused.c` 也纳入分析。
+
+因此工具组合两类事实：
+
+- **编译事实**：`source.c -> object.o + cwd + compiler argv`；
+- **链接事实**：最终链接实际加载了哪些 `.o` 和 `.a(member.o)`。
+
+编译事实用于重放 Clang 解析，链接事实用于筛选真正参与最终产物的翻译单元。
+
+### 2. 构建期采集
+
+`link-launcher` 不代替 linker。它在原 compiler-driver 链接命令上增加 map 选项，然后执行原命令：
+
+```text
+原命令：clang main.o libcore.a -o app
+执行：  clang main.o libcore.a -o app -Wl,-Map,app.link.map
+```
+
+同时记录：
+
+- 原始和实际执行的 argv；
+- 链接工作目录；
+- 输出 artifact；
+- linker/map 类型；
+- map 文件路径和退出状态。
+
+记录写入 `app.link-provenance.json`。只有真实命令成功后，编译 wrapper 才发布 compile provenance，避免失败构建污染后续分析。
+
+### 3. CMake 与 Make 的输入差异
+
+CMake 能生成标准 `compile_commands.json`，其中包含 source、output object、directory 和完整命令。因此 CMake 只需通过 `C_LINKER_LAUNCHER` 补充链接事实。
+
+普通 Make 没有统一的 target/source 查询接口，也不一定生成 compilation database。`compiler-wrapper` 因此包装 `CC/CXX`：
+
+- 参数含 `-c`：按编译处理，执行后记录 source、object 和 argv；
+- 参数不含 `-c`：按链接处理，转入 `link-launcher` 逻辑。
+
+两种来源最终都规范化为同一个 `CompileCommand` 数据结构，后续算法不再区分构建系统。
+
+### 4. 从 link map 恢复实际输入
+
+link map parser 当前识别：
+
+```text
+/path/main.o
+/path/libcore.a(used.o)
+/path/libcore.a[archive-index](used.o)   # Apple ld
+```
+
+map 中 section、symbol、cross-reference 可能多次提到同一 object，解析器会按首次出现顺序去重。静态库按具体 member 记录，而不是只记录 archive 路径。
+
+### 5. object 与源文件关联
+
+关联分两级：
+
+1. 直接 `.o` 优先使用规范化后的完整输出路径匹配；
+2. archive map 只给出 member 名时，使用 object basename 回连，但必须恰好只有一个候选。
+
+如果两个 target 都产生 `util.o`，工具不会任意选择，而是将该 link input 放入 `unresolved_link_inputs`。这是完整性保护：错误关联会让 CTU 导入错误函数体，比少分析一个 TU 更危险。
+
+### 6. 生成 LLVM CTU 输入
+
+筛选得到的每个翻译单元用于生成两类 CTU 输入：
+
+- `invocations.yaml`：保存 source 到原始编译 argv 的映射，供 LLVM 15 on-demand CTU 重建 AST；
+- `externalDefMap.txt`：由 `clang-extdef-mapping` 生成，保存外部定义 USR 到 source/AST 的映射。
+
+CMake 模式让 `clang-extdef-mapping -p` 直接读取 compilation database。Make 模式则重放捕获参数，同时删除只和 object 输出有关的参数：
+
+```text
+-c、-o、-MD、-MMD、-MF、-MT、-MQ、重复 source 参数
+```
+
+target、语言标准、宏定义、include、sysroot 等影响 AST 语义的参数会保留。
+
+### 7. 为什么重复 USR 必须停止
+
+LLVM 15 的 `externalDefMap.txt` 要求每个 lookup USR 唯一。weak/strong 同名定义、多个候选库或错误扩大的源文件集合都可能产生重复 USR。
+
+CTU 是源码级函数体导入机制，不是 linker 模拟器。当前实现发现不同 source 提供同一 USR 时会生成 `conflicts.json` 并停止，不会按输入顺序选择一个定义。未来支持 weak/strong 自动裁决时，也应读取 link map 的最终 symbol provider，而不是自行复刻链接规则。
+
+### 8. 完整性判断
+
+`manifest.json` 中两个字段用于快速判断结果：
+
+```text
+selected_source_count
+unresolved_link_input_count
+```
+
+`unresolved_link_input_count == 0` 表示所有已解析的 C/C++ link inputs 都能回连编译记录；它不表示预构建库、LTO bitcode 或未被当前 map parser 识别的输入已经自动获得源码。详细结果应以 `sources.json` 为准。
+
 ## 构建 Rust 工具
 
 ```sh

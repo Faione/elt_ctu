@@ -1,3 +1,9 @@
+//! Generate and merge Clang CTU external-definition mappings.
+//!
+//! `clang-extdef-mapping` emits `USR -> source` entries. LLVM 15 requires every USR in the final
+//! index to be unique; therefore conflicting providers are reported in `conflicts.json` rather
+//! than resolved by input order. Linker-aware weak/strong resolution can be added above this layer.
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
@@ -15,6 +21,10 @@ struct Conflict {
     second: String,
 }
 
+/// Run `clang-extdef-mapping` for selected sources and write one deterministic global index.
+///
+/// CMake mode passes a compilation-database directory. Make mode has no database, so the captured
+/// semantic compiler arguments are replayed directly after `--`.
 pub fn generate(
     tool: &Path,
     compile_db_dir: Option<&Path>,
@@ -68,7 +78,9 @@ pub fn generate(
 fn semantic_arguments(selected: &SelectedSource) -> Vec<String> {
     let arguments = &selected.command.arguments;
     let mut result = Vec::new();
-    let mut index = 1; // compiler executable
+    // clang-extdef-mapping parses source but does not emit an object. Remove driver-only output and
+    // dependency-file flags while retaining target, macro, language, include, and warning options.
+    let mut index = 1; // Skip the compiler executable stored at argv[0].
     while index < arguments.len() {
         let argument = &arguments[index];
         if argument == "-o" || argument == "-MF" || argument == "-MT" || argument == "-MQ" {
@@ -110,6 +122,8 @@ fn merge_output(
             .split_once(' ')
             .with_context(|| format!("invalid extdef line: {line:?}"))?;
         if let Some(first) = definitions.get(lookup) {
+            // LLVM 15 rejects duplicate lookup keys. Keeping the conflict explicit is safer than
+            // pretending CTU can reproduce the linker's weak/strong selection rules.
             if first != path {
                 conflicts.push(Conflict {
                     lookup: lookup.to_owned(),

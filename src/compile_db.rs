@@ -1,3 +1,9 @@
+//! Compilation provenance readers.
+//!
+//! CMake uses the standard `compile_commands.json` format. Make projects use small JSON records
+//! emitted by the compiler wrapper. Both inputs normalize into [`CompileCommand`], so the rest of
+//! the pipeline is independent of the original build system.
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -17,6 +23,7 @@ struct RawCompileCommand {
     arguments: Option<Vec<String>>,
 }
 
+/// Load a CMake/Clang compilation database.
 pub fn load(path: &Path) -> Result<Vec<CompileCommand>> {
     let contents = fs::read_to_string(path)
         .with_context(|| format!("failed to read compilation database {}", path.display()))?;
@@ -45,6 +52,7 @@ fn convert(raw: RawCompileCommand) -> Result<CompileCommand> {
     })
 }
 
+/// Recursively load compile records written by the Make compiler wrapper.
 pub fn load_captured(root: &Path) -> Result<Vec<CompileCommand>> {
     let mut paths = Vec::new();
     visit(root, &mut |path| {
@@ -62,6 +70,8 @@ pub fn load_captured(root: &Path) -> Result<Vec<CompileCommand>> {
                 .with_context(|| format!("invalid compile provenance {}", path.display()))
         })
         .collect::<Result<_>>()?;
+    // A rebuilt object may leave an older record in the capture tree. The object output is the
+    // identity used by the linker, so keep one deterministic record per output path.
     Ok(commands
         .into_iter()
         .map(|command| (command.output.clone(), command))

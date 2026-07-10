@@ -1,3 +1,5 @@
+//! Command-line entry point. All build-system-independent behavior lives in the library modules.
+
 use std::path::PathBuf;
 
 use anyhow::Result;

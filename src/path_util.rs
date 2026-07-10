@@ -1,6 +1,12 @@
+//! Small lexical path and compiler-output helpers.
+//!
+//! Paths are normalized without requiring them to exist. This matters during capture because an
+//! output named by `-o` may not exist yet when its command line is inspected.
+
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
+/// Resolve a path against `base` and remove lexical `.`/`..` components.
 pub fn absolute(path: impl AsRef<Path>, base: impl AsRef<Path>) -> PathBuf {
     let path = path.as_ref();
     if path.is_absolute() {
@@ -10,6 +16,7 @@ pub fn absolute(path: impl AsRef<Path>, base: impl AsRef<Path>) -> PathBuf {
     }
 }
 
+/// Append a suffix to a full file name instead of replacing its extension.
 pub fn appended(path: &Path, suffix: &str) -> PathBuf {
     let mut name = path
         .file_name()
@@ -19,6 +26,7 @@ pub fn appended(path: &Path, suffix: &str) -> PathBuf {
     path.with_file_name(name)
 }
 
+/// Find GCC/Clang's split (`-o file`) or joined (`-ofile`) output option.
 pub fn output_argument(arguments: &[String], cwd: &Path) -> Option<PathBuf> {
     arguments.iter().enumerate().find_map(|(index, argument)| {
         if argument == "-o" {

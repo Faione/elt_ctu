@@ -1,3 +1,5 @@
+//! Orchestrate link-map parsing, source matching, and LLVM CTU artifact generation.
+
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -11,6 +13,7 @@ use crate::matcher;
 use crate::model::{CompileCommand, LinkProvenance, Manifest, SelectedSource, SourcesDocument};
 use crate::path_util::appended;
 
+/// Inputs accepted by the `bundle` command.
 #[derive(Debug)]
 pub struct BundleOptions {
     pub artifact: PathBuf,
@@ -21,6 +24,7 @@ pub struct BundleOptions {
     pub skip_extdef: bool,
 }
 
+/// Build a CTU bundle for one captured executable or shared library.
 pub fn build(options: BundleOptions) -> Result<()> {
     if options.compile_commands.is_none() && options.capture_root.is_none() {
         bail!("one of --compile-commands or --capture-root is required");
@@ -34,6 +38,8 @@ pub fn build(options: BundleOptions) -> Result<()> {
         .context("link provenance has no link map")?;
     let map = fs::read_to_string(map_path)
         .with_context(|| format!("failed to read link map {}", map_path.display()))?;
+    // The link map is the authority for participation. Build-system source lists are only a
+    // candidate superset and would incorrectly include unused static-library members.
     let inputs = link_map::parse(&map);
     let commands = load_commands(&options)?;
     let (sources, unresolved) = matcher::match_inputs(&inputs, &commands, &provenance.cwd);
@@ -94,6 +100,7 @@ fn load_commands(options: &BundleOptions) -> Result<Vec<CompileCommand>> {
 fn write_invocations(path: &Path, sources: &[SelectedSource]) -> Result<()> {
     let mut output = String::new();
     for source in sources {
+        // JSON strings are valid YAML scalars and correctly escape spaces, quotes, and backslashes.
         output.push_str(&serde_json::to_string(
             &source.command.source.to_string_lossy(),
         )?);

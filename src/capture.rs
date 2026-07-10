@@ -1,3 +1,10 @@
+//! Build-time capture for CMake and Make-style projects.
+//!
+//! CMake calls [`run_link_command`] through `C_LINKER_LAUNCHER`. Make calls
+//! [`run_compiler_wrapper`] for every compiler-driver invocation. The wrapper uses `-c` to
+//! distinguish compilation from linking, executes the original command first, and records facts
+//! only after a successful compile.
+
 use std::env;
 use std::fs;
 use std::hash::{Hash, Hasher};
@@ -9,6 +16,7 @@ use anyhow::{Context, Result, bail};
 use crate::model::{CompileCommand, LinkProvenance};
 use crate::path_util::{absolute, appended, output_argument};
 
+/// Run a real compiler-driver link, request a linker map, and record provenance next to the output.
 pub fn run_link_command(command: &[String]) -> Result<()> {
     if command.is_empty() {
         bail!("link command is empty");
@@ -33,6 +41,7 @@ pub fn run_link_command(command: &[String]) -> Result<()> {
     exit_or_ok(status)
 }
 
+/// Wrap a Make compiler invocation, capturing compile records or delegating links to the launcher.
 pub fn run_compiler_wrapper(
     real_compiler: &Path,
     capture_root: &Path,
@@ -62,6 +71,8 @@ fn run_compile_command(command: &[String], capture_root: &Path) -> Result<()> {
         output: output.clone(),
         arguments,
     };
+    // The output path uniquely identifies a compile action in normal Make builds. Hashing it keeps
+    // capture paths short, works for absolute object paths, and avoids races between parallel jobs.
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     output.hash(&mut hasher);
     let record_path = capture_root
@@ -86,6 +97,7 @@ fn exit_or_ok(status: ExitStatus) -> Result<()> {
     }
 }
 
+/// Add the platform link-map flags without changing the original argument order.
 pub fn inject_map_option(command: &[String], map_path: &Path) -> (Vec<String>, String) {
     let mut executed = command.to_vec();
     if cfg!(target_os = "macos") {
@@ -129,6 +141,7 @@ fn write_json(path: &Path, value: &impl serde::Serialize) -> Result<()> {
         fs::create_dir_all(parent)
             .with_context(|| format!("failed to create {}", parent.display()))?;
     }
+    // Publish with rename so a concurrent bundle scan never observes a partially written record.
     let temporary = appended(path, ".tmp");
     fs::write(&temporary, serde_json::to_vec_pretty(value)?)
         .with_context(|| format!("failed to write {}", temporary.display()))?;

@@ -1,3 +1,9 @@
+//! Link-map parsing for GNU ld, lld, and Apple ld.
+//!
+//! The parser extracts only the provenance facts needed by the next stage: direct object paths and
+//! concrete `archive(member.o)` selections. Symbol and section lines may mention the same object
+//! repeatedly, so results are de-duplicated while preserving first-seen link order.
+
 use std::collections::HashSet;
 use std::path::PathBuf;
 
@@ -5,6 +11,7 @@ use regex::Regex;
 
 use crate::model::LinkInput;
 
+/// Extract objects and selected archive members from linker map text.
 pub fn parse(text: &str) -> Vec<LinkInput> {
     let token = Regex::new(
         r"(?P<archive>[^\s\[\](),:]+\.a)(?:\[[^\]]+\])?\((?P<member>[^()]+\.o)\)|(?P<object>[^\s\[\](),:]+\.o)",
@@ -24,6 +31,7 @@ pub fn parse(text: &str) -> Vec<LinkInput> {
         if in_apple_objects && line.starts_with("# Sections:") {
             in_apple_objects = false;
         }
+        // Apple maps provide a dedicated object table. GNU/lld maps can be scanned line by line.
         let candidate = if in_apple_objects {
             let Some(captures) = apple_line.captures(line) else {
                 continue;

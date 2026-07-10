@@ -1,9 +1,16 @@
+//! Join linker-selected inputs with source-level compilation provenance.
+//!
+//! Direct objects are matched by normalized absolute output path. Archive maps commonly report
+//! only a member basename, so that fallback is accepted only when exactly one compile command owns
+//! the name. Ambiguity is returned to the caller instead of silently choosing the wrong source.
+
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use crate::model::{CompileCommand, LinkInput, SelectedSource};
 use crate::path_util::absolute;
 
+/// Return compile commands selected by the link and inputs that cannot be resolved safely.
 pub fn match_inputs(
     inputs: &[LinkInput],
     commands: &[CompileCommand],
@@ -13,6 +20,8 @@ pub fn match_inputs(
         .iter()
         .map(|command| (command.output.clone(), command))
         .collect();
+    // Keep all basename owners: two targets can legitimately produce `util.o`, and guessing would
+    // make the resulting CTU index unsound.
     let mut by_name: HashMap<PathBuf, Vec<&CompileCommand>> = HashMap::new();
     for command in commands {
         if let Some(name) = command.output.file_name() {
